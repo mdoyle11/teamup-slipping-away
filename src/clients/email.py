@@ -1,55 +1,83 @@
-# src/clients/email.py
+import base64
 from datetime import datetime
-import smtplib
 from email.message import EmailMessage
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 import pandas as pd
 from src.config import Config
 from src.utils.logger import logger
 
 
 class EmailClient:
-  """Delivers automated pipeline email reports via Gmail SMTP."""
+  """Delivers automated pipeline email reports via the Gmail API."""
 
   def __init__(self):
     self.sender_email = Config.SENDER_EMAIL
-    self.sender_password = Config.APP_PASSWORD
     self.recipient_email = Config.RECIPIENT_EMAIL
-    self.smtp_server = "smtp.gmail.com"
-    self.smtp_port = 465
+    self.bcc_email = getattr(Config, "BCC_EMAIL", "")
+    self.client_id = Config.CLIENT_ID
+    self.client_secret = Config.CLIENT_SECRET
+    self.refresh_token = Config.REFRESH_TOKEN
+    self.token_uri = "https://oauth2.googleapis.com/token"
+    self.scopes = ["https://www.googleapis.com/auth/gmail.send"]
+
+  def _get_gmail_service(self):
+    """Builds and authenticates the Gmail API service using a refresh token."""
+    creds = Credentials(
+        token=None,  # Will be automatically populated upon refresh
+        refresh_token=self.refresh_token,
+        token_uri=self.token_uri,
+        client_id=self.client_id,
+        client_secret=self.client_secret,
+        scopes=self.scopes,
+    )
+    # Explicitly refresh to get a valid short-lived access token
+    creds.refresh(Request())
+    return build("gmail", "v1", credentials=creds)
+
+  @staticmethod
+  def _parse_recipients(raw_value: str | None) -> list[str]:
+    """Parses a comma-separated email string into a clean list of addresses."""
+    if not raw_value:
+      return []
+    return [addr.strip() for addr in str(raw_value).split(",") if addr.strip()]
 
   def send_email(self, df: pd.DataFrame) -> None:
-    """Sends an HTML email report with top stats and a direct link to Google Sheets."""
-    if not self.sender_email or not self.sender_password:
+    """Sends an HTML email report with top stats via the Gmail API."""
+    if not all([
+        self.sender_email,
+        self.client_id,
+        self.client_secret,
+        self.refresh_token,
+    ]):
       logger.warning(
-          "Email credentials not configured. Skipping email report."
+          "Gmail API OAuth credentials not configured. Skipping email report."
       )
       return
 
-    # 1. Parse comma-separated environment variable into a clean list
-    recipients = [
-        addr.strip()
-        for addr in str(self.recipient_email).split(",")
-        if addr.strip()
-    ]
+    recipients = self._parse_recipients(self.recipient_email)
+    bcc_recipients = self._parse_recipients(self.bcc_email)
 
     if not recipients:
       logger.warning("No recipient email configured. Skipping email report.")
       return
 
-    # Format current date (e.g., "Oct 26, 2026")
     today_str = datetime.now().strftime("%b %d, %Y")
-
     logger.info(
-        f"Preparing pipeline report email for {recipients}..."
+        f"Preparing pipeline report email for {recipients}"
+        + (f" (BCC: {bcc_recipients})" if bcc_recipients else "")
+        + "..."
     )
 
+    # Construct the standard EmailMessage just like before
     msg = EmailMessage()
-    # Dynamic subject with run date
     msg["Subject"] = f"Slipping Away Summary — {today_str}"
     msg["From"] = self.sender_email
-    
-    # 2. Join the parsed list back into a clean string for the email UI header
     msg["To"] = ", ".join(recipients)
+    if bcc_recipients:
+      msg["Bcc"] = ", ".join(bcc_recipients)
 
     df_html = df.to_html(index=False, border=0, classes="styled-table")
 
@@ -67,7 +95,7 @@ class EmailClient:
               .styled-table th, .styled-table td {{
                 padding: 10px 12px;
                 border: 1px solid #cccccc;
-                text-align: left; /* Forces all columns and headers to align left */
+                text-align: left;
               }}
               .styled-table th {{
                 background-color: #f4f6f8;
@@ -92,11 +120,25 @@ class EmailClient:
     msg.add_alternative(html_content, subtype="html")
 
     try:
-      with smtplib.SMTP_SSL(self.smtp_server, self.smtp_port) as server:
-        server.login(self.sender_email, self.sender_password)
-        
-        server.send_message(msg, to_addrs=recipients)
-        
-      logger.info(f"Email report successfully sent to {recipients}!")
+      service = self._get_gmail_service()
+
+      # Gmail API requires the raw MIME message to be base64url encoded
+      raw_message = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
+      body = {"raw": raw_message}
+
+      # 'me' refers to the authenticated user owning the refresh token
+      sent_message = (
+          service.users().messages().send(userId="me", body=body).execute()
+      )
+
+      logger.info(
+          f"Email report successfully sent to {recipients}"
+          + (f" (BCC: {bcc_recipients})" if bcc_recipients else "")
+          + f"! (Message ID: {sent_message.get('id')})"
+      )
+    except HttpError as error:
+      logger.error(
+          f"Gmail API HTTP error while sending email: {error}", exc_info=True
+      )
     except Exception as e:
       logger.error(f"Failed to send report email: {e}", exc_info=True)

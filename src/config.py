@@ -15,7 +15,12 @@ class Config:
   APP_PASSWORD = os.getenv("APP_PASSWORD")
   SENDER_EMAIL = os.getenv("SENDER_EMAIL")
   RECIPIENT_EMAIL = os.getenv("RECIPIENT_EMAIL")
+  BCC_EMAIL = "mjdoyle.dev@gmail.com"
 
+  CLIENT_ID = os.getenv("CLIENT_ID")
+  CLIENT_SECRET = os.getenv("CLIENT_SECRET")
+  REFRESH_TOKEN = os.getenv("REFRESH_TOKEN")
+  
   @classmethod
   def ensure_token(cls) -> str:
     """Ensures TeamUp M2M token is present."""

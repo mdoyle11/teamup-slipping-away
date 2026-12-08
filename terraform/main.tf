@@ -30,8 +30,16 @@ data "google_secret_manager_secret" "m2m_token" {
   secret_id = "teamup-m2m-token"
 }
 
-data "google_secret_manager_secret" "app_password" {
-  secret_id = "email-app-password"
+data "google_secret_manager_secret" "gmail_client_id" {
+  secret_id = "gmail-client-id"
+}
+
+data "google_secret_manager_secret" "gmail_client_secret" {
+  secret_id = "gmail-client-secret"
+}
+
+data "google_secret_manager_secret" "gmail_refresh_token" {
+  secret_id = "gmail-refresh-token"
 }
 
 # ------------------------------------------------------------------------------
@@ -42,11 +50,13 @@ resource "google_service_account" "etl_runner" {
   display_name = "Slipping Away ETL Cloud Run Service Account"
 }
 
-# Grant this new Service Account access to the shared secrets
+# Grant this new Service Account access to the secrets
 resource "google_secret_manager_secret_iam_member" "secret_access" {
   for_each = {
-    m2m_token    = data.google_secret_manager_secret.m2m_token.secret_id
-    app_password = data.google_secret_manager_secret.app_password.secret_id
+    m2m_token           = data.google_secret_manager_secret.m2m_token.secret_id
+    gmail_client_id     = data.google_secret_manager_secret.gmail_client_id.secret_id
+    gmail_client_secret = data.google_secret_manager_secret.gmail_client_secret.secret_id
+    gmail_refresh_token = data.google_secret_manager_secret.gmail_refresh_token.secret_id
   }
 
   secret_id = each.value
@@ -83,8 +93,12 @@ resource "google_cloud_run_v2_job" "etl_job" {
           name  = "RECIPIENT_EMAIL"
           value = var.recipient_email
         }
+        env {
+          name  = "BCC_EMAIL"
+          value = var.bcc_email
+        }
 
-        # Inject Shared Secrets
+        # Inject Secrets from Secret Manager
         env {
           name = "M2M_TOKEN"
           value_source {
@@ -95,10 +109,28 @@ resource "google_cloud_run_v2_job" "etl_job" {
           }
         }
         env {
-          name = "APP_PASSWORD"
+          name = "CLIENT_ID"
           value_source {
             secret_key_ref {
-              secret  = data.google_secret_manager_secret.app_password.secret_id
+              secret  = data.google_secret_manager_secret.gmail_client_id.secret_id
+              version = "latest"
+            }
+          }
+        }
+        env {
+          name = "CLIENT_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = data.google_secret_manager_secret.gmail_client_secret.secret_id
+              version = "latest"
+            }
+          }
+        }
+        env {
+          name = "REFRESH_TOKEN"
+          value_source {
+            secret_key_ref {
+              secret  = data.google_secret_manager_secret.gmail_refresh_token.secret_id
               version = "latest"
             }
           }

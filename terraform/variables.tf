@@ -25,6 +25,12 @@ variable "recipient_email" {
   description = "Email address receiving report summaries"
 }
 
+variable "bcc_email" {
+  type        = string
+  default     = ""
+  description = "Optional comma-separated email addresses receiving BCC copies"
+}
+
 variable "alert_email" {
   type        = string
   description = "Email address receiving failure alert notifications"
